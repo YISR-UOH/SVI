@@ -1,0 +1,27 @@
+{
+  "home": {
+    "name": "Home",
+    "icon": "home",
+    "path": "/home",
+    "permissions": ["user", "admin"]
+  },
+  "mantenimiento": {
+    "name": "Mantenimiento",
+    "icon": "wrench",
+    "path": "/mantenimiento",
+    "subPages": {
+      "Resumen_diario": {
+        "name": "Resumen",
+        "icon": "file-chart-column",
+        "path": "/mantenimiento/resumen-diario"
+      },
+      "Maquinas": {
+        "name": "Máquinas",
+        "icon": "cpu",
+        "path": "/mantenimiento/maquinas"
+      }
+    },
+    "permissions": ["Mantenimiento", "admin"]
+  }
+}
+  
