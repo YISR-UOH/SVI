@@ -121,7 +121,7 @@ export default function Home() {
               ✨ Características
             </h3>
             <p className="text-green-700">
-              Sistema robusto y escalable para la gestión integral
+              Sistema de Visualizacion
             </p>
           </div>
         </div>

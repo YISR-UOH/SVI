@@ -380,7 +380,6 @@ export default function Mantenimiento() {
 
 function UnifiedPeriodCard({ period, date, totals, color }) {
   const gradients = { blue: "from-blue-500 to-blue-600", cyan: "from-cyan-500 to-cyan-600", teal: "from-teal-500 to-teal-600" };
-
   const getPeriodLabel = () => {
     if (period === "day") {
       return capitalize(date.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" }));

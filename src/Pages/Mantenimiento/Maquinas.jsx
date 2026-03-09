@@ -47,6 +47,7 @@ import {
   ArrowUpDown,
   X,
 } from "lucide-react";
+import PautasModal from "./Pautas";
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CONSTANTES
@@ -210,8 +211,12 @@ const calculateTrend = (events) => {
     return { slope: 0, trend: "stable", percentChange: 0, trendLine: [] };
   }
 
-  // Ordenar por fecha
-  const sorted = [...events].sort((a, b) => (a.date?.getTime() || 0) - (b.date?.getTime() || 0));
+  // Ordenar por fecha y luego por hora de inicio
+  const sorted = [...events].sort((a, b) => {
+    const dateDiff = (a.date?.getTime() || 0) - (b.date?.getTime() || 0);
+    if (dateDiff !== 0) return dateDiff;
+    return (a.ini || "").localeCompare(b.ini || "");
+  });
   const n = sorted.length;
   const values = sorted.map((e) => Number(e.tiempo_h || 0));
   const { predict } = fitQuadraticByIndex(values);
@@ -378,99 +383,12 @@ function SpecialtyMiniCard({ tipo, downtime, incidents, percent }) {
   );
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// MODAL DE PAUTAS (GENÉRICO)
-// ═══════════════════════════════════════════════════════════════════════════════
-
-function PautasModal({ isOpen, onClose, eventData, codItem }) {
-  if (!isOpen || !eventData) return null;
-
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 pointer-events-none">
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 pointer-events-auto"
-        onClick={onClose}
-      />
-      {/* Modal */}
-      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-lg pointer-events-auto animate-in fade-in zoom-in-95 duration-200">
-        {/* Header */}
-        <div className="p-4 border-b border-indigo-200 bg-indigo-50 rounded-t-2xl">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-500 flex items-center justify-center shadow-md">
-                <Activity className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-slate-800">
-                  Pautas del Evento
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Código:{" "}
-                  <span className="font-mono font-semibold text-slate-700">
-                    {codItem?.cod}
-                  </span>
-                  {" — "}{eventData.fecha}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={onClose}
-              className="p-2 rounded-lg hover:bg-white/50 transition-colors"
-            >
-              <X className="w-5 h-5 text-slate-500" />
-            </button>
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="p-5 space-y-4">
-          {/* Datos del evento seleccionado */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-              <span className="text-xs text-slate-500 block mb-1">Fecha</span>
-              <span className="text-sm font-semibold text-slate-800">{eventData.fecha}</span>
-            </div>
-            <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-              <span className="text-xs text-slate-500 block mb-1">Duración</span>
-              <span className="text-sm font-semibold text-slate-800">{eventData.tiempo} h</span>
-            </div>
-            <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-              <span className="text-xs text-slate-500 block mb-1">Hora inicio</span>
-              <span className="text-sm font-mono font-semibold text-slate-800">{eventData.ini}</span>
-            </div>
-            <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-              <span className="text-xs text-slate-500 block mb-1">Hora fin</span>
-              <span className="text-sm font-mono font-semibold text-slate-800">{eventData.fin}</span>
-            </div>
-          </div>
-
-          {/* Descripción */}
-          <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-            <span className="text-xs text-slate-500 block mb-1">Descripción</span>
-            <span className="text-sm text-slate-700 leading-relaxed">{eventData.descripcion}</span>
-          </div>
-
-          {/* Placeholder para pautas */}
-          <div className="bg-indigo-50 rounded-lg p-4 border border-indigo-200 text-center">
-            <Activity className="w-8 h-8 text-indigo-300 mx-auto mb-2" />
-            <p className="text-sm font-medium text-indigo-700">Pautas de Mantenimiento</p>
-            <p className="text-xs text-indigo-400 mt-1">
-              Contenido de pautas para código{" "}
-              <span className="font-mono font-semibold">{codItem?.cod}</span>
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // MODAL DE DETALLE DE CÓDIGO
 // ═══════════════════════════════════════════════════════════════════════════════
 
-function CodeDetailModal({ isOpen, onClose, codItem, events, historicalEvents = [] }) {
+function CodeDetailModal({ isOpen, onClose, codItem, events, historicalEvents = [], machineName }) {
   const [pautasModalOpen, setPautasModalOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
 
@@ -486,15 +404,19 @@ function CodeDetailModal({ isOpen, onClose, codItem, events, historicalEvents = 
     (e) => e.cod === codItem.cod && e.tipo === codItem.tipo
   );
 
-  // Ordenar eventos del mes actual por fecha
-  const sortedEvents = [...filteredEvents].sort(
-    (a, b) => (a.date?.getTime() || 0) - (b.date?.getTime() || 0)
-  );
+  // Ordenar eventos del mes actual por fecha y luego por hora de inicio
+  const sortedEvents = [...filteredEvents].sort((a, b) => {
+    const dateDiff = (a.date?.getTime() || 0) - (b.date?.getTime() || 0);
+    if (dateDiff !== 0) return dateDiff;
+    return (a.ini || "").localeCompare(b.ini || "");
+  });
 
-  // Ordenar eventos históricos por fecha (para tendencia)
-  const sortedHistorical = [...historicalFiltered].sort(
-    (a, b) => (a.date?.getTime() || 0) - (b.date?.getTime() || 0)
-  );
+  // Ordenar eventos históricos por fecha y luego por hora de inicio (para tendencia)
+  const sortedHistorical = [...historicalFiltered].sort((a, b) => {
+    const dateDiff = (a.date?.getTime() || 0) - (b.date?.getTime() || 0);
+    if (dateDiff !== 0) return dateDiff;
+    return (a.ini || "").localeCompare(b.ini || "");
+  });
 
   // Calcular tendencia de DURACIÓN con datos históricos (3 meses)
   const { trend: durationTrend, percentChange: durationPercentChange } = calculateTrend(sortedHistorical);
@@ -545,7 +467,6 @@ function CodeDetailModal({ isOpen, onClose, codItem, events, historicalEvents = 
   const handleClick = (event) => {
     if (event?.activeLabel !== undefined) {
       const data = chartData.find((d) => d.idx === Number(event.activeLabel)) ?? chartData[event.activeLabel];
-      console.log({ data });
       if (data) {
         setSelectedEvent(data);
         setPautasModalOpen(true);
@@ -983,6 +904,7 @@ function CodeDetailModal({ isOpen, onClose, codItem, events, historicalEvents = 
       onClose={() => setPautasModalOpen(false)}
       eventData={selectedEvent}
       codItem={codItem}
+      machineName={machineName}
     />
     </>
   );
@@ -1472,7 +1394,6 @@ export default function Maquinas() {
   const percentages = getPercentages(totals);
   const kpis = getReliabilityKpis(totals);
   const statusColor = getStatusColor(percentages.total);
-  console.log("Datos de máquina:", machineData);
   return (
     <div className={`w-full min-h-full p-3 md:p-4 bg-gradient-to-br from-slate-50 via-blue-50/20 to-cyan-50/30 transition-opacity duration-300 ${isRefreshing ? 'opacity-60' : 'opacity-100'}`}>
       {/* HEADER */}
@@ -1701,6 +1622,7 @@ export default function Maquinas() {
         codItem={selectedCod}
         events={recentEvents}
         historicalEvents={historicalEvents}
+        machineName={getMachineLabel()}
       />
     </div>
   );

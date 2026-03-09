@@ -297,6 +297,7 @@ const extractProgrammedRows = (workbook, folderKey, fileName, signature) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const CODIGOS_STORAGE_KEY = "codigos_lookup";
+const ORDENES_STORAGE_KEY = "ordenes_lookup";
 
 const extractCodigosRows = (workbook) => {
   // Buscar hoja "Sheet1" o similar
@@ -346,19 +347,21 @@ const extractCodigosRows = (workbook) => {
     }
     
     return null;
-  };
+  }; 
 
   for (let rowIndex = range.s.r + 1; rowIndex <= range.e.r; rowIndex += 1) {
     const rowData = rowFromSheet(sheet, rowIndex, range);
 
     const cod = rowData["COD"] ? rowData["COD"].toString().toUpperCase().trim() : null;
-    const cuerpo = getCuerpoColumn(rowData);
-
+    const cuerpo = rowData["Area de origen"] ? rowData["Area de origen"].toString().trim() : getCuerpoColumn(rowData);
+    const nombre_pauta = rowData["NOMBRE_PAUTA"]
+      ? rowData["NOMBRE_PAUTA"].toString().trim()
+      : null;
     if (!cod) {
       continue;
     }
 
-    rows.push({ cod, cuerpo });
+    rows.push({ cod, cuerpo, nombre_pauta });
   }
 
   return rows;
@@ -375,11 +378,11 @@ const insertCodigosRows = async (rows) => {
   const chunks = chunkArray(rows, 250);
   for (const rowsChunk of chunks) {
     const values = rowsChunk
-      .map((row) => `(${toSqlValue(row.cod)}, ${toSqlValue(row.cuerpo)})`)
+      .map((row) => `(${toSqlValue(row.cod)}, ${toSqlValue(row.cuerpo)}, ${toSqlValue(row.nombre_pauta)})`)
       .join(",\n");
 
     await executeSQL(`
-      INSERT INTO codigos_lookup (cod, cuerpo)
+      INSERT INTO codigos_lookup (cod, cuerpo, nombre_pauta)
       VALUES ${values};
     `);
   }
@@ -440,6 +443,141 @@ const processCodigosFile = async (file) => {
     return rows.length;
   } catch (error) {
     console.error("[Codigos] Error procesando archivo:", error);
+    return 0;
+  }
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// EXTRACCIÓN DE ÓRDENES (ORDENES.xlsb / ORDENES.xlsx — hoja DB_OT)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const getColValue = (rowData, ...keys) => {
+  for (const key of keys) {
+    if (key in rowData && rowData[key] !== null && rowData[key] !== undefined) {
+      return rowData[key];
+    }
+  }
+  return null;
+};
+
+const convertToDateStr = (value) => {
+  if (typeof value === "number") {
+    const date = XLSX.SSF.parse_date_code(value);
+    if (!date) return null;
+    const day = String(date.d).padStart(2, "0");
+    const month = String(date.m).padStart(2, "0");
+    return `${day}/${month}/${date.y}`;
+  }
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  return null;
+};
+
+const extractOrdenesRows = (workbook) => {
+  const sheet = workbook?.Sheets?.["DB_OT"];
+  if (!sheet || !sheet["!ref"]) {
+    console.warn("[Ordenes] No se encontró hoja DB_OT");
+    return [];
+  }
+
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  const rows = [];
+
+  for (let rowIndex = range.s.r + 1; rowIndex <= range.e.r; rowIndex += 1) {
+    const rowData = rowFromSheet(sheet, rowIndex, range);
+
+    const numero_orden = getColValue(rowData, "NÚMERO ORDEN", "NUMERO ORDEN", "NÚM ORDEN", "NUM ORDEN");
+    if (!numero_orden) continue;
+
+    const strVal = (v) => (v !== null && v !== undefined ? String(v).trim() : null);
+
+    rows.push({
+      numero_orden: strVal(numero_orden),
+      descripcion_tipo_orden: strVal(getColValue(rowData, "DESCRIPCIÓN TIPO ORDEN", "DESCRIPCION TIPO ORDEN")),
+      descripcion_numero_activo: strVal(getColValue(rowData, "DESCRIPCIÓN NÚMERO ACTIVO", "DESCRIPCION NUMERO ACTIVO")),
+      est_ot: strVal(getColValue(rowData, "EST OT")),
+      cat_04: strVal(getColValue(rowData, "CAT 04")),
+      asignada_a: strVal(getColValue(rowData, "ASIGNADA A")),
+      supervisor: strVal(getColValue(rowData, "SUPERVISOR")),
+      numero_unidad: strVal(getColValue(rowData, "NÚMERO UNIDAD", "NUMERO UNIDAD")),
+      fecha_orden: convertToDateStr(getColValue(rowData, "FECHA ORDEN")),
+      fecha_finalizacion: convertToDateStr(getColValue(rowData, "FECHA FINALIZACIÓN", "FECHA FINALIZACION")),
+      problema: strVal(getColValue(rowData, "PROBLEMA")),
+      comentario_estado: strVal(getColValue(rowData, "COMENTARIO ESTADO")),
+      equipos: strVal(getColValue(rowData, "EQUIPOS")),
+    });
+  }
+
+  return rows;
+};
+
+const insertOrdenesRows = async (rows) => {
+  if (!Array.isArray(rows) || rows.length === 0) return;
+
+  await executeSQL(`DELETE FROM ordenes;`);
+
+  const columns = [
+    "numero_orden", "descripcion_tipo_orden", "descripcion_numero_activo",
+    "est_ot", "cat_04", "asignada_a", "supervisor", "numero_unidad",
+    "fecha_orden", "fecha_finalizacion", "problema", "comentario_estado", "equipos",
+  ];
+
+  const chunks = chunkArray(rows, 250);
+  for (const rowsChunk of chunks) {
+    const values = rowsChunk
+      .map((row) => `(${columns.map((col) => toSqlValue(row[col])).join(", ")})`)
+      .join(",\n");
+    await executeSQL(`INSERT INTO ordenes (${columns.join(", ")}) VALUES ${values};`);
+  }
+};
+
+const saveOrdenesToLocalStorage = (rows) => {
+  try {
+    localStorage.setItem(ORDENES_STORAGE_KEY, JSON.stringify(rows));
+  } catch (error) {
+    console.warn("[Ordenes] Error guardando en localStorage:", error);
+  }
+};
+
+const loadOrdenesFromLocalStorage = async () => {
+  try {
+    const stored = localStorage.getItem(ORDENES_STORAGE_KEY);
+    if (!stored) return false;
+
+    const rows = JSON.parse(stored);
+    if (!Array.isArray(rows) || rows.length === 0) return false;
+
+    await ensureMaintenanceSchema();
+
+    const existing = await queryRows(`SELECT COUNT(*) AS cnt FROM ordenes;`);
+    if (Number(existing[0]?.cnt || 0) > 0) return true;
+
+    await insertOrdenesRows(rows);
+    return true;
+  } catch (error) {
+    console.warn("[Ordenes] Error cargando desde localStorage:", error);
+    return false;
+  }
+};
+
+const processOrdenesFile = async (file) => {
+  try {
+    await ensureMaintenanceSchema();
+
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: "array" });
+    const rows = extractOrdenesRows(workbook);
+
+    if (rows.length > 0) {
+      await insertOrdenesRows(rows);
+      saveOrdenesToLocalStorage(rows);
+    }
+
+    console.log(`[Ordenes] ${rows.length} órdenes cargadas`);
+    return rows.length;
+  } catch (error) {
+    console.error("[Ordenes] Error procesando archivo:", error);
     return 0;
   }
 };
@@ -557,6 +695,7 @@ export async function loadFiles(files, folderKey, onProgress) {
 export async function loadFromHandle(handle, folderKey, onProgress) {
   const files = [];
   let codigosFile = null;
+  let ordenesFile = null;
 
   try {
     if ((await handle.queryPermission({ mode: "read" })) !== "granted") {
@@ -577,6 +716,8 @@ export async function loadFromHandle(handle, folderKey, onProgress) {
         // Detectar archivo CODIGOS.xlsb (case-insensitive)
         if (name.toUpperCase() === "CODIGOS.XLSB") {
           codigosFile = file;
+        } else if (name.toUpperCase().startsWith("ORDENES")) {
+          ordenesFile = file;
         } else {
           files.push(file);
         }
@@ -592,6 +733,13 @@ export async function loadFromHandle(handle, folderKey, onProgress) {
     } else {
       // Si no hay archivo CODIGOS.xlsb, intentar cargar desde localStorage
       await loadCodigosFromLocalStorage();
+    }
+
+    // Procesar ORDENES (DuckDB ya está listo)
+    if (ordenesFile) {
+      await processOrdenesFile(ordenesFile);
+    } else {
+      await loadOrdenesFromLocalStorage();
     }
 
     return true;
@@ -644,6 +792,7 @@ export async function getMaintenanceDailyRows(folderKey = "mantenimiento") {
     WITH events AS (
       SELECT
         fecha_key,
+        MIN(fecha_real) AS fecha_real,
         SUM(CASE WHEN tipo = 'FE' THEN tiempo_h ELSE 0 END) AS h_indisponible_e,
         SUM(CASE WHEN tipo = 'FM' THEN tiempo_h ELSE 0 END) AS h_indisponible_m,
         COUNT(*) AS incident_count
@@ -661,6 +810,7 @@ export async function getMaintenanceDailyRows(folderKey = "mantenimiento") {
     )
     SELECT
       COALESCE(events.fecha_key, programadas.fecha_key) AS fecha_key,
+      events.fecha_real AS fecha_real,
       COALESCE(events.h_indisponible_e, 0) AS h_indisponible_e,
       COALESCE(events.h_indisponible_m, 0) AS h_indisponible_m,
       COALESCE(events.incident_count, 0) AS incident_count,
@@ -673,7 +823,7 @@ export async function getMaintenanceDailyRows(folderKey = "mantenimiento") {
   return rows
     .map((row) => ({
       fecha_key: row.fecha_key,
-      date: toDate(row.fecha_key),
+      date: toDate(row.fecha_real || row.fecha_key),
       h_indisponible_e: Number(row.h_indisponible_e || 0),
       h_indisponible_m: Number(row.h_indisponible_m || 0),
       incident_count: Number(row.incident_count || 0),
@@ -800,7 +950,8 @@ export async function getMachineEvents(folderKey, fechaKey, maq) {
       e.ini,
       e.fin,
       e.tiempo_h,
-      cl.cuerpo
+      cl.cuerpo,
+      cl.nombre_pauta
     FROM kiwi_events e
     LEFT JOIN codigos_lookup cl ON TRIM(e.cod) = cl.cod
     WHERE e.folder_key = ${quote(folderKey)}
@@ -963,13 +1114,13 @@ export async function getMachineDetailData(folderKey = "mantenimiento", maq, mon
   const maqFilter = isAllMachines ? "" : ` AND maq = ${quote(maq)}`;
 
   // Construir filtro de fecha si se especifica mes y año
-  // fecha_key tiene formato DD_MM_YYYY
+  // fecha_real tiene formato DD_MM_YYYY (fecha calendario real del evento)
   let dateFilter = "";
   let dateFilterProgrammed = "";
   if (month !== null && year !== null) {
     const monthStr = String(month + 1).padStart(2, "0");
     const pattern = `%_${monthStr}_${year}`;
-    dateFilter = ` AND fecha_key LIKE ${quote(pattern)}`;
+    dateFilter = ` AND fecha_real LIKE ${quote(pattern)}`;
     dateFilterProgrammed = ` AND fecha_key LIKE ${quote(pattern)}`;
   }
 
@@ -981,11 +1132,12 @@ export async function getMachineDetailData(folderKey = "mantenimiento", maq, mon
       cl.cuerpo,
       COUNT(*) AS fallas,
       SUM(e.tiempo_h) AS tiempo_total,
-      AVG(e.tiempo_h) AS tiempo_promedio
+      AVG(e.tiempo_h) AS tiempo_promedio,
+      cl.nombre_pauta
     FROM kiwi_events e
     LEFT JOIN codigos_lookup cl ON TRIM(e.cod) = cl.cod
-    WHERE e.folder_key = ${quote(folderKey)}${maqFilter.replace(/\bmaq\b/g, 'e.maq')}${dateFilter.replace(/\bfecha_key\b/g, 'e.fecha_key')}
-    GROUP BY TRIM(e.cod), e.tipo, cl.cuerpo
+    WHERE e.folder_key = ${quote(folderKey)}${maqFilter.replace(/\bmaq\b/g, 'e.maq')}${dateFilter.replace(/\bfecha_real\b/g, 'e.fecha_real')}
+    GROUP BY TRIM(e.cod), e.tipo, cl.cuerpo, cl.nombre_pauta
     ORDER BY fallas DESC;
   `);
 
@@ -1012,13 +1164,14 @@ export async function getMachineDetailData(folderKey = "mantenimiento", maq, mon
   const dailyQuery = await queryRows(`
     SELECT
       fecha_key,
+      MIN(fecha_real) AS fecha_real,
       SUM(CASE WHEN tipo = 'FE' THEN tiempo_h ELSE 0 END) AS h_indisponible_e,
       SUM(CASE WHEN tipo = 'FM' THEN tiempo_h ELSE 0 END) AS h_indisponible_m,
       COUNT(*) AS incident_count
     FROM kiwi_events
     WHERE folder_key = ${quote(folderKey)}${maqFilter}${dateFilter}
     GROUP BY fecha_key
-    ORDER BY fecha_key DESC;
+    ORDER BY MIN(fecha_real) DESC;
   `);
 
   // Eventos del período (limitado a 50 para el mes)
@@ -1033,14 +1186,13 @@ export async function getMachineDetailData(folderKey = "mantenimiento", maq, mon
       e.fin,
       e.tiempo_h,
       cl.cuerpo,
-      e.fecha_real
+      e.fecha_real,
+      cl.nombre_pauta
     FROM kiwi_events e
     LEFT JOIN codigos_lookup cl ON TRIM(e.cod) = cl.cod
-    WHERE e.folder_key = ${quote(folderKey)}${maqFilter.replace(/\bmaq\b/g, 'e.maq')}${dateFilter.replace(/\bfecha_key\b/g, 'e.fecha_key')}
-    ORDER BY e.fecha_key DESC, e.ini DESC
-    LIMIT 50;
+    WHERE e.folder_key = ${quote(folderKey)}${maqFilter.replace(/\bmaq\b/g, 'e.maq')}${dateFilter.replace(/\bfecha_real\b/g, 'e.fecha_real')}
+    ORDER BY e.fecha_real DESC, e.ini DESC
   `);
-
   const totals = totalsQuery[0] || {};
   const programmed = programmedQuery[0] || {};
 
@@ -1063,17 +1215,18 @@ export async function getMachineDetailData(folderKey = "mantenimiento", maq, mon
       fallas: Number(row.fallas || 0),
       tiempoTotal: Number(row.tiempo_total || 0),
       tiempoPromedio: Number(row.tiempo_promedio || 0),
+      nombrePauta: row.nombre_pauta || null,
     })),
     dailyData: dailyQuery.map((row) => ({
       fecha_key: row.fecha_key,
-      date: toDate(row.fecha_key),
+      date: toDate(row.fecha_real || row.fecha_key),
       h_indisponible_e: Number(row.h_indisponible_e || 0),
       h_indisponible_m: Number(row.h_indisponible_m || 0),
       incident_count: Number(row.incident_count || 0),
     })).filter((row) => row.date),
     recentEvents: recentEvents.map((row) => ({
       fecha_key: row.fecha_key,
-      date: toDate(row.fecha_key),
+      date: toDate(row.fecha_real || row.fecha_key),
       maq: row.maq || maq,
       cod: row.cod,
       tipo: row.tipo,
@@ -1083,6 +1236,7 @@ export async function getMachineDetailData(folderKey = "mantenimiento", maq, mon
       fin: row.fin,
       tiempo_h: Number(row.tiempo_h || 0),
       fecha_real: row.fecha_real,
+      nombrePauta: row.nombre_pauta || null,
     })),
   };
 }
@@ -1091,13 +1245,61 @@ export async function getAvailableYears(folderKey = "mantenimiento") {
   await ensureMaintenanceSchema();
   await ensureParquetHydration(folderKey);
 
-  // Extraer años únicos de fecha_key (formato DD_MM_YYYY)
+  // Extraer años únicos de fecha_real (formato DD_MM_YYYY)
   const rows = await queryRows(`
-    SELECT DISTINCT CAST(SPLIT_PART(fecha_key, '_', 3) AS INTEGER) AS year
+    SELECT DISTINCT CAST(SPLIT_PART(fecha_real, '_', 3) AS INTEGER) AS year
     FROM kiwi_events
     WHERE folder_key = ${quote(folderKey)}
     ORDER BY year DESC;
   `);
 
   return rows.map(r => r.year).filter(y => y && y > 2000);
+}
+
+export async function queryOrdenesForPauta({ especialidad, nombrePauta, fechaReal, maquina }) {
+  await ensureMaintenanceSchema();
+  await loadOrdenesFromLocalStorage();
+
+  const filters = [];
+
+  if (especialidad) {
+    filters.push(`cat_04 = ${toSqlValue(especialidad)}`);
+  }
+
+
+  if (nombrePauta !== null && nombrePauta.trim() !== "") {
+    //nombrePauta puede tener "," lo que significa que queremos buscar varias pautas, entonces separamos por "," y buscamos cada una con OR
+    const pautas = nombrePauta.split(",").map(p => p.trim()).filter(p => p);
+    if (pautas.length > 0) {
+      const pautaFilters = pautas.map(p => `descripcion_numero_activo ILIKE ${toSqlValue('%' + p + '%')}`);
+      filters.push(`(${pautaFilters.join(' OR ')})`);
+    } else {
+      filters.push(`descripcion_numero_activo ILIKE ${toSqlValue('%' + nombrePauta + '%')}`);
+    }
+  }
+  else {
+    // devolvemos todos los que no tienen descripción de número activo, asumiendo que eso es lo que se quiere cuando nombrePauta está vacío
+    filters.push(`descripcion_numero_activo IS NULL OR descripcion_numero_activo = ''`);
+  }
+
+  if (maquina) {
+    filters.push(`equipos ILIKE ${toSqlValue('%' + maquina + '%')}`);
+  }
+
+  if (fechaReal) {
+    // fecha_real viene en formato DD_MM_YYYY, fecha_orden en ordenes está como DD/MM/YYYY
+    const fechaFormatted = fechaReal.replace(/_/g, '/');
+    filters.push(
+      `TRY_STRPTIME(fecha_orden, '%d/%m/%Y') <= TRY_STRPTIME(${toSqlValue(fechaFormatted)}, '%d/%m/%Y')`
+    );
+  }
+
+  const where = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
+
+  return queryRows(`
+    SELECT *
+    FROM ordenes
+    ${where}
+    ORDER BY TRY_STRPTIME(fecha_orden, '%d/%m/%Y') DESC NULLS LAST;
+  `);
 }

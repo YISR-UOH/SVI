@@ -145,8 +145,33 @@ export const ensureMaintenanceSchema = async () => {
 
     CREATE TABLE IF NOT EXISTS codigos_lookup (
       cod VARCHAR PRIMARY KEY,
-      cuerpo VARCHAR
+      cuerpo VARCHAR,
+      nombre_pauta VARCHAR
     );
+
+    CREATE TABLE IF NOT EXISTS ordenes (
+      numero_orden VARCHAR,
+      descripcion_tipo_orden VARCHAR,
+      descripcion_numero_activo VARCHAR,
+      est_ot VARCHAR,
+      cat_04 VARCHAR,
+      asignada_a VARCHAR,
+      supervisor VARCHAR,
+      numero_unidad VARCHAR,
+      fecha_orden VARCHAR,
+      fecha_finalizacion VARCHAR,
+      problema VARCHAR,
+      comentario_estado VARCHAR,
+      equipos VARCHAR
+    );
+  `);
+
+  // Migraciones: agregar columnas nuevas a tablas existentes (OPFS puede tener schema viejo)
+  await executeSQL(`
+    ALTER TABLE kiwi_events ADD COLUMN IF NOT EXISTS fecha_real VARCHAR;
+  `);
+  await executeSQL(`
+    ALTER TABLE codigos_lookup ADD COLUMN IF NOT EXISTS nombre_pauta VARCHAR;
   `);
 
   schemaReady = true;
