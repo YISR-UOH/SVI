@@ -10,7 +10,7 @@
         - grafico de frecuencia de fallas por cuerpo
 */
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { getHandle, loadFromHandle, getMachineDetailData, getAvailableYears } from "@/utils/readFiles";
 import {
   BarChart,
@@ -100,17 +100,48 @@ const getReliabilityKpis = ({ h_indisponible_e = 0, h_indisponible_m = 0, h_prog
 };
 
 const getStatusColor = (percent) => {
-  if (percent <= 2) return "emerald";
-  if (percent <= 5) return "cyan";
-  if (percent <= 10) return "amber";
+  if (percent <= 2.5) return "emerald";
+  if (percent <= 2.75) return "orange";
+  if (percent < 2.75) return "amber";
   return "rose";
 };
 
 const colorClasses = {
-  emerald: { bg: "bg-emerald-50", border: "border-emerald-200", text: "text-emerald-700", accent: "text-emerald-600", gradient: "from-emerald-500 to-teal-500", bar: "bg-emerald-500" },
-  cyan: { bg: "bg-cyan-50", border: "border-cyan-200", text: "text-cyan-700", accent: "text-cyan-600", gradient: "from-cyan-500 to-blue-500", bar: "bg-cyan-500" },
-  amber: { bg: "bg-amber-50", border: "border-amber-200", text: "text-amber-700", accent: "text-amber-600", gradient: "from-amber-500 to-orange-500", bar: "bg-amber-500" },
-  rose: { bg: "bg-rose-50", border: "border-rose-200", text: "text-rose-700", accent: "text-rose-600", gradient: "from-rose-500 to-red-500", bar: "bg-rose-500" },
+  emerald: {
+    bg: "bg-emerald-50",
+    border: "border-emerald-200",
+    text: "text-emerald-700",
+    accent: "text-emerald-600",
+    gradient: "from-emerald-500 to-teal-500",
+  },
+  cyan: {
+    bg: "bg-cyan-50",
+    border: "border-cyan-200",
+    text: "text-cyan-700",
+    accent: "text-cyan-600",
+    gradient: "from-cyan-500 to-blue-500",
+  },
+  amber: {
+    bg: "bg-amber-50",
+    border: "border-amber-200",
+    text: "text-amber-700",
+    accent: "text-amber-600",
+    gradient: "from-amber-500 to-orange-500",
+  },
+  rose: {
+    bg: "bg-rose-50",
+    border: "border-rose-200",
+    text: "text-rose-700",
+    accent: "text-rose-600",
+    gradient: "from-rose-500 to-red-500",
+  },
+  orange: {
+    bg: "bg-orange-50",
+    border: "border-orange-200",
+    text: "text-orange-700",
+    accent: "text-orange-600",
+    gradient: "from-orange-500 to-yellow-500",
+  },
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1204,57 +1235,116 @@ export default function Maquinas() {
   const [selectedCod, setSelectedCod] = useState(null); // Código seleccionado para modal
   const [historicalEvents, setHistoricalEvents] = useState([]); // Eventos de 3 meses para tendencia
 
-  const loadData = async (maq, month, year) => {
-    // Solo mostrar loading completo en carga inicial
-    if (!machineData) {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // SISTEMA DE CACHÉ OPTIMIZADO
+  // ═══════════════════════════════════════════════════════════════════════════════
+  
+  // Caché de datos por máquina/mes/año - persiste entre renders
+  const dataCache = useRef(new Map());
+  // Caché de años disponibles - solo se carga una vez
+  const yearsCache = useRef(null);
+  // Flag: indica si la carpeta ya fue inicializada (handle + schema)
+  const folderInitialized = useRef(false);
+  // Flag: indica si ya mostramos la UI por primera vez
+  const hasLoadedOnce = useRef(false);
+  
+  const buildCacheKey = (maq, month, year) => `${maq}-${month}-${year}`;
+  const FOLDER_KEY = "mantenimiento";
+
+  // Inicializar carpeta y años (solo una vez)
+  const initializeFolder = useCallback(async () => {
+    if (folderInitialized.current) return yearsCache.current;
+    
+    const handle = await getHandle(FOLDER_KEY);
+    if (handle) await loadFromHandle(handle, FOLDER_KEY);
+    
+    const years = await getAvailableYears(FOLDER_KEY);
+    yearsCache.current = years.length > 0 ? years : [new Date().getFullYear()];
+    folderInitialized.current = true;
+    
+    return yearsCache.current;
+  }, []);
+
+  const loadData = useCallback(async (maq, month, year, forceRefresh = false) => {
+    const cacheKey = buildCacheKey(maq, month, year);
+    
+    // ══════════════════════════════════════════════════════════════════════════
+    // PASO 1: Verificar caché ANTES de cualquier operación costosa
+    // ══════════════════════════════════════════════════════════════════════════
+    if (!forceRefresh && dataCache.current.has(cacheKey)) {
+      const cached = dataCache.current.get(cacheKey);
+      setMachineData(cached.data);
+      setHistoricalEvents(cached.historicalEvents);
+      setLoading(false);
+      return;
+    }
+    
+    // ══════════════════════════════════════════════════════════════════════════
+    // PASO 2: Mostrar indicador de carga apropiado
+    // ══════════════════════════════════════════════════════════════════════════
+    if (!hasLoadedOnce.current) {
       setLoading(true);
     } else {
       setIsRefreshing(true);
     }
     setError(null);
+    
     try {
-      const folderKey = "mantenimiento";
-      const handle = await getHandle(folderKey);
-      if (handle) await loadFromHandle(handle, folderKey);
+      // ══════════════════════════════════════════════════════════════════════════
+      // PASO 3: Inicializar carpeta solo si es necesario
+      // ══════════════════════════════════════════════════════════════════════════
+      const years = await initializeFolder();
       
-      // Cargar años disponibles
-      const years = await getAvailableYears(folderKey);
-      if (years.length > 0) {
+      // Actualizar años disponibles si es primera carga
+      if (!hasLoadedOnce.current && years.length > 0) {
         setAvailableYears(years);
-        // Si el año seleccionado no está disponible, usar el más reciente
+        // Ajustar año si el seleccionado no está disponible
         if (!years.includes(year)) {
           year = years[0];
           setSelectedYear(year);
         }
       }
       
-      // Cargar datos del mes actual
-      const data = await getMachineDetailData(folderKey, maq, month, year);
-      setMachineData(data);
-      // Cargar datos históricos (3 meses para tendencia)
-      const allHistoricalEvents = [...(data.recentEvents || [])];
-      
-      // Calcular y cargar 2 meses anteriores
+      // ══════════════════════════════════════════════════════════════════════════
+      // PASO 4: Cargar datos del mes actual y meses anteriores
+      // ══════════════════════════════════════════════════════════════════════════
+      const prevMonths = [];
       for (let i = 1; i <= 2; i++) {
         let prevMonth = month - i;
         let prevYear = year;
-        if (prevMonth < 0) {
-          prevMonth += 12;
-          prevYear -= 1;
-        }
-        
-        try {
-          const prevData = await getMachineDetailData(folderKey, maq, prevMonth, prevYear);
-          if (prevData.recentEvents) {
-            allHistoricalEvents.push(...prevData.recentEvents);
-          }
-        } catch (err) {
-          // Ignorar errores de datos históricos no disponibles
-          console.log(`Sin datos históricos para ${MONTHS[prevMonth]} ${prevYear}`);
+        if (prevMonth < 0) { prevMonth += 12; prevYear -= 1; }
+        prevMonths.push({ prevMonth, prevYear });
+      }
+
+      const [data, ...prevDataResults] = await Promise.all([
+        getMachineDetailData(FOLDER_KEY, maq, month, year),
+        ...prevMonths.map(({ prevMonth, prevYear }) =>
+          getMachineDetailData(FOLDER_KEY, maq, prevMonth, prevYear).catch(() => null)
+        ),
+      ]);
+
+      // ══════════════════════════════════════════════════════════════════════════
+      // PASO 5: Combinar eventos históricos y actualizar estado
+      // ══════════════════════════════════════════════════════════════════════════
+      const allHistoricalEvents = [...(data.recentEvents || [])];
+      for (const prevData of prevDataResults) {
+        if (prevData?.recentEvents) {
+          allHistoricalEvents.push(...prevData.recentEvents);
         }
       }
+
+      // ══════════════════════════════════════════════════════════════════════════
+      // PASO 6: Guardar en caché y actualizar UI
+      // ══════════════════════════════════════════════════════════════════════════
+      dataCache.current.set(cacheKey, {
+        data,
+        historicalEvents: allHistoricalEvents,
+      });
       
+      setMachineData(data);
       setHistoricalEvents(allHistoricalEvents);
+      hasLoadedOnce.current = true;
+      
     } catch (err) {
       console.error("Error al cargar datos de máquina:", err);
       setError("Error cargando datos. Vuelve a seleccionar la carpeta en Inicio.");
@@ -1262,11 +1352,11 @@ export default function Maquinas() {
       setLoading(false);
       setIsRefreshing(false);
     }
-  };
+  }, [initializeFolder]);
 
   useEffect(() => {
     loadData(selectedMachine, selectedMonth, selectedYear);
-  }, [selectedMachine, selectedMonth, selectedYear]);
+  }, [selectedMachine, selectedMonth, selectedYear, loadData]);
 
   const handleMachineChange = (e) => {
     setSelectedMachine(e.target.value);
@@ -1523,10 +1613,58 @@ export default function Maquinas() {
 
       {/* GRÁFICOS TOP 5 */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-4">
-        {/* Toggle de filtros */}
         <div className="lg:col-span-2 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-700">Top 5 Análisis</h3>
-          <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-1">
+          <h3 className="text-sm font-semibold text-slate-700">Top 5 Análisis por Especialidad</h3>
+        </div>
+
+        <div className="bg-white rounded-xl border border-amber-200 shadow-sm p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Hash className="w-4 h-4 text-amber-600" />
+            <h3 className="text-sm font-semibold text-slate-800">Top 5 Fallas - Eléctrico</h3>
+            <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">Eléctrico</span>
+          </div>
+          <Top5FallasChart data={codStats.filter((d) => d.tipo === "FE")} />
+        </div>
+
+        <div className="bg-white rounded-xl border border-amber-200 shadow-sm p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Clock className="w-4 h-4 text-amber-600" />
+            <h3 className="text-sm font-semibold text-slate-800">Top 5 Tiempo - Eléctrico</h3>
+            <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">Eléctrico</span>
+          </div>
+          <Top5TiempoChart data={codStats.filter((d) => d.tipo === "FE")} />
+        </div>
+
+        <div className="bg-white rounded-xl border border-cyan-200 shadow-sm p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Hash className="w-4 h-4 text-cyan-600" />
+            <h3 className="text-sm font-semibold text-slate-800">Top 5 Fallas - Mecánico</h3>
+            <span className="text-xs px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-700">Mecánico</span>
+          </div>
+          <Top5FallasChart data={codStats.filter((d) => d.tipo === "FM")} />
+        </div>
+
+        <div className="bg-white rounded-xl border border-cyan-200 shadow-sm p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Clock className="w-4 h-4 text-cyan-600" />
+            <h3 className="text-sm font-semibold text-slate-800">Top 5 Tiempo - Mecánico</h3>
+            <span className="text-xs px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-700">Mecánico</span>
+          </div>
+          <Top5TiempoChart data={codStats.filter((d) => d.tipo === "FM")} />
+        </div>
+      </section>
+
+      {/* TABLA DE FALLAS POR CÓDIGO */}
+      <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 mb-4">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <TrendingUp className="w-4 h-4 text-cyan-500" />
+          <h3 className="text-sm font-semibold text-slate-800">Detalle por Código (Cuerpo)</h3>
+          {chartFilter !== "all" && (
+            <span className={`text-xs px-1.5 py-0.5 rounded ${chartFilter === "FE" ? "bg-amber-100 text-amber-700" : "bg-cyan-100 text-cyan-700"}`}>
+              {chartFilter === "FE" ? "Eléctrico" : "Mecánico"}
+            </span>
+          )}
+          <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-1 ml-auto">
             <button
               onClick={() => setChartFilter("all")}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
@@ -1558,44 +1696,7 @@ export default function Maquinas() {
               <Cog className="w-3 h-3" /> Mecánico
             </button>
           </div>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <Hash className="w-4 h-4 text-blue-500" />
-            <h3 className="text-sm font-semibold text-slate-800">Top 5 Códigos por Fallas</h3>
-            {chartFilter !== "all" && (
-              <span className={`text-xs px-1.5 py-0.5 rounded ${chartFilter === "FE" ? "bg-amber-100 text-amber-700" : "bg-cyan-100 text-cyan-700"}`}>
-                {chartFilter === "FE" ? "Eléctrico" : "Mecánico"}
-              </span>
-            )}
-          </div>
-          <Top5FallasChart data={chartFilter === "all" ? codStats : codStats.filter(d => d.tipo === chartFilter)} />
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <Clock className="w-4 h-4 text-violet-500" />
-            <h3 className="text-sm font-semibold text-slate-800">Top 5 Códigos por Tiempo</h3>
-            {chartFilter !== "all" && (
-              <span className={`text-xs px-1.5 py-0.5 rounded ${chartFilter === "FE" ? "bg-amber-100 text-amber-700" : "bg-cyan-100 text-cyan-700"}`}>
-                {chartFilter === "FE" ? "Eléctrico" : "Mecánico"}
-              </span>
-            )}
-          </div>
-          <Top5TiempoChart data={chartFilter === "all" ? codStats : codStats.filter(d => d.tipo === chartFilter)} />
-        </div>
-      </section>
-
-      {/* TABLA DE FALLAS POR CÓDIGO */}
-      <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 mb-4">
-        <div className="flex items-center gap-2 mb-3">
-          <TrendingUp className="w-4 h-4 text-cyan-500" />
-          <h3 className="text-sm font-semibold text-slate-800">Detalle por Código (Cuerpo)</h3>
-          {chartFilter !== "all" && (
-            <span className={`text-xs px-1.5 py-0.5 rounded ${chartFilter === "FE" ? "bg-amber-100 text-amber-700" : "bg-cyan-100 text-cyan-700"}`}>
-              {chartFilter === "FE" ? "Eléctrico" : "Mecánico"}
-            </span>
-          )}
-          <span className="text-xs text-slate-400 ml-auto">
+          <span className="text-xs text-slate-400">
             {(chartFilter === "all" ? codStats : codStats.filter(d => d.tipo === chartFilter)).length} códigos registrados
           </span>
         </div>

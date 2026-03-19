@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { getHandle, loadFromHandle, getMaintenanceDashboardData, getMachineEvents, getMachinesByDate } from "@/utils/readFiles";
 import {
   Wrench,
@@ -81,9 +81,9 @@ const getReliabilityKpisBySpecialty = (data) => {
 };
 
 const getStatusColor = (percent) => {
-  if (percent <= 2) return "emerald";
-  if (percent <= 5) return "cyan";
-  if (percent <= 10) return "amber";
+  if (percent <= 2.5) return "emerald";
+  if (percent <= 2.75) return "orange";
+  if (percent < 2.75) return "amber";
   return "rose";
 };
 
@@ -92,6 +92,7 @@ const colorClasses = {
   cyan: { bg: "bg-cyan-50", border: "border-cyan-200", text: "text-cyan-700", accent: "text-cyan-600", gradient: "from-cyan-500 to-blue-500" },
   amber: { bg: "bg-amber-50", border: "border-amber-200", text: "text-amber-700", accent: "text-amber-600", gradient: "from-amber-500 to-orange-500" },
   rose: { bg: "bg-rose-50", border: "border-rose-200", text: "text-rose-700", accent: "text-rose-600", gradient: "from-rose-500 to-red-500" },
+  orange: { bg: "bg-orange-50", border: "border-orange-200", text: "text-orange-700", accent: "text-orange-600", gradient: "from-orange-500 to-yellow-500" },
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -124,32 +125,50 @@ function Tooltip({ children, content, position = "top" }) {
 // COMPONENTE PRINCIPAL
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// Caché a nivel de módulo para persistir entre montajes del componente
+let dashboardCache = null;
+
 export default function Mantenimiento() {
-  const [loading, setLoading] = useState(true);
-  const [dashboard, setDashboard] = useState(null);
+  const [loading, setLoading] = useState(!dashboardCache);
+  const [dashboard, setDashboard] = useState(dashboardCache);
   const [error, setError] = useState(null);
   const [selectedDate, setSelectedDate] = useState(null);
   const [machinesData, setMachinesData] = useState([]);
   const [loadingMachines, setLoadingMachines] = useState(false);
+  const hasLoadedOnce = useRef(!!dashboardCache);
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = useCallback(async (forceRefresh = false) => {
+    // Si ya tenemos datos en caché y no es forzado, usarlos
+    if (!forceRefresh && dashboardCache) {
+      setDashboard(dashboardCache);
+      setLoading(false);
+      return;
+    }
+    
+    if (!hasLoadedOnce.current) {
+      setLoading(true);
+    }
     setError(null);
+    
     try {
       const folderKey = "mantenimiento";
       const handle = await getHandle(folderKey);
       if (handle) await loadFromHandle(handle, folderKey);
       const data = await getMaintenanceDashboardData(folderKey);
+      
+      // Guardar en caché
+      dashboardCache = data;
       setDashboard(data);
+      hasLoadedOnce.current = true;
     } catch (err) {
       console.error("Error al inicializar Mantenimiento:", err);
       setError("Error cargando archivos. Vuelve a seleccionar la carpeta en Inicio.");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { loadData(); }, [loadData]);
 
   if (loading) {
     return (
@@ -173,7 +192,7 @@ export default function Mantenimiento() {
           <AlertCircle className="w-10 h-10 text-rose-500 mx-auto mb-3" />
           <h3 className="text-base font-semibold text-slate-800 mb-1">Error al cargar</h3>
           <p className="text-sm text-slate-600 mb-4">{error}</p>
-          <button onClick={loadData} className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-sm font-medium rounded-lg hover:from-blue-600 hover:to-cyan-600 transition-all">
+          <button onClick={() => loadData(true)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-sm font-medium rounded-lg hover:from-blue-600 hover:to-cyan-600 transition-all">
             <RefreshCw className="w-3.5 h-3.5" /> Reintentar
           </button>
         </div>

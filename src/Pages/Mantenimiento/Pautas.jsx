@@ -59,7 +59,6 @@ export default function PautasModal({ isOpen, onClose, eventData, codItem, machi
   const [ordenes, setOrdenes] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  console.log({ pautaEspecialidad, pautaNombre, pautaFechaReal, machineName });
   useEffect(() => {
     let cancelled = false;
     setLoading(true);

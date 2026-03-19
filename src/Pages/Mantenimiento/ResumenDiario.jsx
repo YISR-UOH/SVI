@@ -1,32 +1,49 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { getHandle, loadFromHandle, getMaintenanceDailyRows } from "@/utils/readFiles";
 
 const formatHours = (value) => Number(value || 0).toFixed(2);
 
+// Caché a nivel de módulo para persistir entre montajes
+let rowsCache = null;
+
 export default function ResumenDiario() {
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState(rowsCache || []);
+  const [loading, setLoading] = useState(!rowsCache);
+  const hasLoadedOnce = useRef(!!rowsCache);
+
+  const loadData = useCallback(async () => {
+    // Si ya tenemos caché, usar directamente
+    if (rowsCache && rowsCache.length > 0) {
+      setRows(rowsCache);
+      setLoading(false);
+      return;
+    }
+    
+    if (!hasLoadedOnce.current) {
+      setLoading(true);
+    }
+    
+    try {
+      const folderKey = "mantenimiento";
+      const handle = await getHandle(folderKey);
+      if (handle) {
+        await loadFromHandle(handle, folderKey);
+      }
+
+      const dailyRows = await getMaintenanceDailyRows(folderKey);
+      rowsCache = dailyRows;
+      setRows(dailyRows);
+      hasLoadedOnce.current = true;
+    } catch (error) {
+      console.error("Error cargando resumen diario:", error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const loadData = async () => {
-      try {
-        const folderKey = "mantenimiento";
-        const handle = await getHandle(folderKey);
-        if (handle) {
-          await loadFromHandle(handle, folderKey);
-        }
-
-        const dailyRows = await getMaintenanceDailyRows(folderKey);
-        setRows(dailyRows);
-      } catch (error) {
-        console.error("Error cargando resumen diario:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     loadData();
-  }, []);
+  }, [loadData]);
 
   const stats = useMemo(() => {
     const today = rows[0] || null;

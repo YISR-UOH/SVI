@@ -6,6 +6,11 @@ import mvp_worker from "@duckdb/duckdb-wasm/dist/duckdb-browser-mvp.worker.js?ur
 import duckdb_wasm_eh from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
 import eh_worker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// FLAG DE RESET: 1 = limpiar OPFS al iniciar, 0 = comportamiento normal
+// ═══════════════════════════════════════════════════════════════════════════════
+const RESET_DB_ON_INIT = 1;
+
 let db = null;
 let connection = null;
 let schemaReady = false;
@@ -53,6 +58,17 @@ export const initDuckDB = async () => {
   }
 
   initPromise = (async () => {
+    // Si el flag está activo, limpiar OPFS antes de abrir la DB
+    if (RESET_DB_ON_INIT) {
+      try {
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry("svi_maintenance.duckdb", { recursive: true });
+        console.warn("[DuckDB] RESET_DB_ON_INIT activo: OPFS limpiado. Cambia el flag a 0 después del reset.");
+      } catch {
+        // El archivo puede no existir aún, ignorar
+      }
+    }
+
     if (!db) {
       const bundle = await duckdb.selectBundle(MANUAL_BUNDLES);
       const worker = new Worker(bundle.mainWorker);
@@ -150,19 +166,19 @@ export const ensureMaintenanceSchema = async () => {
     );
 
     CREATE TABLE IF NOT EXISTS ordenes (
-      numero_orden VARCHAR,
-      descripcion_tipo_orden VARCHAR,
-      descripcion_numero_activo VARCHAR,
-      est_ot VARCHAR,
-      cat_04 VARCHAR,
-      asignada_a VARCHAR,
-      supervisor VARCHAR,
-      numero_unidad VARCHAR,
-      fecha_orden VARCHAR,
-      fecha_finalizacion VARCHAR,
+      ORDEN VARCHAR,
+      DESCRIPCION VARCHAR,
+      DESCRIPCION_CUERPO VARCHAR,
+      ESTADO VARCHAR,
+      CAT_04 VARCHAR,
+      ASIGNADO_A VARCHAR,
+      SUPERVISOR VARCHAR,
+      N_UNIDAD VARCHAR,
+      FECHA_ORDEN VARCHAR,
+      FECHA_FINALIZACION VARCHAR,
       problema VARCHAR,
-      comentario_estado VARCHAR,
-      equipos VARCHAR
+      COMENTARIO_ESTADO VARCHAR,
+      EQUIPOS VARCHAR
     );
   `);
 
