@@ -110,7 +110,7 @@ export default function Home() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
             <h3 className="text-lg font-semibold text-blue-900 mb-2">
-              📊 Mantenimiento
+              Mantenimiento
             </h3>
             <p className="text-blue-700">
               Accede a los resúmenes diarios y reportes de mantenimiento
@@ -118,7 +118,7 @@ export default function Home() {
           </div>
           <div className="bg-green-50 p-4 rounded-lg border border-green-200">
             <h3 className="text-lg font-semibold text-green-900 mb-2">
-              ✨ Características
+              Características
             </h3>
             <p className="text-green-700">
               Sistema de Visualizacion
